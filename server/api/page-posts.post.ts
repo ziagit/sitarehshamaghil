@@ -4,7 +4,8 @@
 // page, so it refuses to run without CHECKIN_SECRET (same secret as the
 // check-ins). Body {"dryRun": true} returns the draft without posting;
 // {"force": true} posts even if the last post was under 20 hours ago;
-// {"kind": "tip" | "question" | "opportunity" | "poem"} picks the type;
+// {"kind": "story" | "tip" | "question" | "opportunity" | "poem"} picks the
+// type (the daily run is always a story);
 // {"dryRun": true, "cover": true} returns the draft's cover picture (PNG).
 import { POST_KINDS, renderDraftCover, runPagePost } from "../utils/pagePosts"
 

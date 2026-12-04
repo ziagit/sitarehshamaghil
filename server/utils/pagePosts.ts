@@ -1,8 +1,16 @@
 // server/utils/pagePosts.ts
 //
 // Sitara posts on her Facebook page by herself once a day, so the page
-// keeps growing without anyone writing posts by hand. Each
-// run writes one post, rotating between:
+// keeps growing without anyone writing posts by hand. Every day it's a
+// story -- "قصه‌ای برای اندیشیدن", one story, one lesson: a short tale
+// (a parable, fable, or everyday story) that ends in a lesson, rotating
+// between nine subjects (family, humanity, wisdom, faith, ...). The owner
+// found a story reaches people better than any advice. Stories are told as
+// tales, never as true events about real people, so nothing invented is
+// passed off as fact.
+//
+// The older kinds can still be asked for by hand ({"kind": ...}), and a
+// question post stands in if no story passes the checks:
 //   tip         - practical help for everyday emotional life, based on a
 //                 recent Greater Good Magazine (UC Berkeley) article, so
 //                 the ideas come from a real source rather than the
@@ -17,8 +25,8 @@
 // Every post except opportunities (which show the listing's link preview)
 // goes out with a picture: a book on a table whose cover carries the
 // post's title, drawn by postCover.ts in a random style. Claude writes the
-// title (poems use their own). No people, animals, or AI image models --
-// those cost money, and the owner would rather post text than a poor
+// title (stories and poems use their own). No people, animals, or AI image
+// models -- those cost money, and the owner would rather post text than a poor
 // picture. If the cover can't be made, the post goes out as text.
 //
 // Research reads those sites' public RSS feeds. Search-page scraping
@@ -41,11 +49,11 @@ import { isPublishableDari } from './chatMemory';
 import { POEM_LIBRARY } from './poemLibrary';
 import { renderCover, type CoverKind } from './postCover';
 
-export type PostKind = 'tip' | 'question' | 'opportunity' | 'poem';
+export type PostKind = 'story' | 'tip' | 'question' | 'opportunity' | 'poem';
 
-const ROTATION: PostKind[] = ['tip', 'question', 'opportunity', 'tip', 'poem', 'question'];
+const ROTATION: PostKind[] = ['story'];
 
-export const POST_KINDS: PostKind[] = ['tip', 'question', 'opportunity', 'poem'];
+export const POST_KINDS: PostKind[] = ['story', 'tip', 'question', 'opportunity', 'poem'];
 
 const TIP_FEEDS = ['https://greatergood.berkeley.edu/site/rss/articles'];
 const OPPORTUNITY_FEEDS = ['https://opportunitydesk.org/feed/', 'https://www.opportunitiesforyouth.org/feed/'];
@@ -68,6 +76,29 @@ const THEMES = [
   'آرزوها و برنامه‌های آینده',
 ];
 
+// Subjects for story posts, with what each covers.
+const STORY_SUBJECTS = [
+  'خانواده: مادر، پدر، فرزند، عشق و فداکاری',
+  'انسانیت: مهربانی، بخشش، کمک به دیگران و وفاداری',
+  'فلسفه زندگی: ارزش زمان، سکوت، غرور و قضاوت',
+  'رشد فردی: امید، صبر، شکست و موفقیت',
+  'معنویت: ایمان، توکل، شکرگزاری و وجدان',
+  'حکمت: پادشاهان، حکیمان، فقرا و ثروتمندان',
+  'تمثیل: داستان حیوانات، طبیعت و افسانه‌ها',
+  'اخلاق: صداقت، عدالت، حسادت و امانت‌داری',
+  'جامعه: دوستی، همسایه، مهاجرت و روابط انسانی',
+];
+
+// Not every story should end happily.
+const STORY_ENDINGS = [
+  'a hopeful ending',
+  'a surprising twist at the end',
+  'a bittersweet or sad ending that leaves the reader thinking',
+  'a warm, moving ending',
+];
+
+const STORY_SERIES = '📖 قصه‌ای برای اندیشیدن';
+
 const POEM_INTROS = ['یک دوبیتی برای دل‌های شما 🌸', 'یک دوبیتی از دل مردم ما 🍃', 'دوبیتی امروز ✨'];
 
 const POST_SYSTEM_PROMPT = `You write posts for a Facebook page run by ستاره. Its readers are Afghans of every age, many going through loneliness, heartbreak, unemployment, or hard times at home; the page is there so they feel less alone and find something useful.
@@ -80,6 +111,9 @@ Never tell stories about your own life or claim something happened to you. Never
 
 const MIN_POST_CHARS = 40;
 const MAX_POST_CHARS = 900;
+// About 150-250 words, plus the title and lesson.
+const MIN_STORY_CHARS = 500;
+const MAX_STORY_CHARS = 2000;
 
 // One post a day: a second run soon after the last post (a retried or
 // doubled scheduler call) does nothing.
@@ -96,6 +130,9 @@ const OPPORTUNITY_TEXT_CHARS = 700;
 const RECENT_THEMES = 8;
 const RECENT_SOURCES = 100;
 const RECENT_POEMS = 20;
+// Half the subjects, so the same one never comes up two days running.
+const RECENT_STORY_SUBJECTS = 4;
+const RECENT_STORIES = 90;
 
 // Kept so comment replies know what the post said (see webhook.ts).
 const POST_TEXT_TTL_SECONDS = 60 * 24 * 60 * 60;
@@ -194,19 +231,19 @@ function cleanPost(text: string) {
     .trim();
 }
 
-function isPostable(text: string) {
-  return text.length >= MIN_POST_CHARS && text.length <= MAX_POST_CHARS && isPublishableDari(text);
+function isPostable(text: string, min = MIN_POST_CHARS, max = MAX_POST_CHARS) {
+  return text.length >= min && text.length <= max && isPublishableDari(text);
 }
 
 // Two tries, since the model sometimes slips in Latin letters.
-async function writePost<T>(instruction: string, check: (content: string) => T | null): Promise<T | null> {
+async function writePost<T>(instruction: string, check: (content: string) => T | null, maxTokens = 600): Promise<T | null> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const completion = await createChatCompletion({
       messages: [
         { role: 'system', content: POST_SYSTEM_PROMPT },
         { role: 'user', content: instruction },
       ],
-      max_tokens: 600,
+      max_tokens: maxTokens,
       // Choosing from the feed items and staying within them takes more care than a chat reply.
       effort: 'medium',
     }).catch((err) => {
@@ -263,6 +300,37 @@ Then write the post in two to four lines: what it is, who can apply, what it giv
   return result
     ? { kind: 'opportunity', message: result.message, link: result.item.link, source: result.item.link }
     : null;
+}
+
+async function draftStory(subject: string, recentStories: string[]): Promise<Draft | null> {
+  const ending = STORY_ENDINGS[Math.floor(Math.random() * STORY_ENDINGS.length)];
+  const told = recentStories.length > 0
+    ? `\n\nThese stories were already told recently; tell a different one:\n${recentStories.map((title) => `- ${title}`).join('\n')}`
+    : '';
+
+  const result = await writePost(`Write today's post for the page's daily series "one story, one lesson": a short story that teaches something about life, so readers stop for a moment and think. Subject: ${subject}.
+
+The story: a traditional tale, parable, or fable (kings, wise men, the poor and the rich, travellers, animals, nature) or an everyday story of ordinary people. 150 to 250 words, simple and flowing. Open so the reader wants to know what happens; give it a clear character and event, with feeling; aim for ${ending}. Tell it as a tale ("روزی..."، "می‌گویند..."): never as a true event, and no real people, historical figures, books, or dates. Faith, trust in God, and gratitude are fine as quiet themes, but no sects, preaching, or religious argument.
+
+After the story, a line starting with "درس داستان:" giving the lesson in one to three sentences, then one short closing line people will remember. The lesson is drawn from the story; don't lecture.${told}
+
+Reply in exactly this form:
+TITLE: <a title of two to five words that makes people curious>
+<the story>
+
+درس داستان: <the lesson>
+
+<the closing line>`, (content) => {
+    const match = content.match(/TITLE:\s*(.+)/i);
+    const title = match?.[1]?.replace(/["«»*]+/g, '').trim();
+    if (!title || title.length > MAX_COVER_TITLE_CHARS) return null;
+    const body = cleanPost(content.replace(/TITLE:.*$/im, ''));
+    if (!body.includes('درس داستان')) return null;
+    const message = `${STORY_SERIES}\n\n${title}\n\n${body}`;
+    return isPostable(message, MIN_STORY_CHARS, MAX_STORY_CHARS) ? { message, title } : null;
+  }, 1500);
+
+  return result ? { kind: 'story', message: result.message, theme: subject, coverTitle: result.title } : null;
 }
 
 async function draftQuestion(theme: string): Promise<Draft | null> {
@@ -363,13 +431,17 @@ export async function runPagePost(options: { dryRun?: boolean; force?: boolean; 
   const recentThemes = (await storage.getItem<string[]>('posts:recentThemes')) || [];
   const usedSources = (await storage.getItem<string[]>('posts:sources')) || [];
   const recentPoems = (await storage.getItem<string[]>('posts:poems')) || [];
+  const recentSubjects = (await storage.getItem<string[]>('posts:storySubjects')) || [];
+  const recentStories = (await storage.getItem<string[]>('posts:stories')) || [];
 
   const theme = pickUnused(THEMES, recentThemes, (t) => t);
+  const subject = pickUnused(STORY_SUBJECTS, recentSubjects, (s) => s);
   const kind = options.kind || ROTATION[turn % ROTATION.length];
 
   // Research can come up empty (feed down, nothing suitable), so a post
   // that needs it falls back to one that doesn't.
   const draft =
+    (kind === 'story' && await draftStory(subject, recentStories)) ||
     (kind === 'tip' && await draftTip(usedSources)) ||
     (kind === 'opportunity' && await draftOpportunity(usedSources, now)) ||
     (kind === 'poem' && draftPoem(recentPoems)) ||
@@ -377,7 +449,7 @@ export async function runPagePost(options: { dryRun?: boolean; force?: boolean; 
     draftPoem(recentPoems);
 
   if (!draft) return { status: 'skipped', reason: 'no usable draft' };
-  if (coverKind(draft.kind)) {
+  if (coverKind(draft.kind) && !draft.coverTitle) {
     draft.coverTitle = draft.kind === 'poem' ? draft.theme : (await writeCoverTitle(draft.message)) || undefined;
   }
   if (dryRun) return { status: 'draft', draft };
@@ -388,7 +460,12 @@ export async function runPagePost(options: { dryRun?: boolean; force?: boolean; 
 
   await storage.setItem('posts:turn', turn + 1);
   await storage.setItem(`post:${id}`, draft.message, { ttl: POST_TEXT_TTL_SECONDS });
-  if (draft.kind === 'poem' && draft.theme) {
+  if (draft.kind === 'story' && draft.theme) {
+    await storage.setItem('posts:storySubjects', [...recentSubjects, draft.theme].slice(-RECENT_STORY_SUBJECTS));
+    if (draft.coverTitle) {
+      await storage.setItem('posts:stories', [...recentStories, draft.coverTitle].slice(-RECENT_STORIES));
+    }
+  } else if (draft.kind === 'poem' && draft.theme) {
     await storage.setItem('posts:poems', [...recentPoems, draft.theme].slice(-RECENT_POEMS));
   } else if (draft.theme) {
     await storage.setItem('posts:recentThemes', [...recentThemes, draft.theme].slice(-RECENT_THEMES));

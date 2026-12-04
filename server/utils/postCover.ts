@@ -18,9 +18,10 @@ import { Resvg } from '@resvg/resvg-js';
 
 const SIZE = 1080;
 
-export type CoverKind = 'tip' | 'question' | 'poem';
+export type CoverKind = 'story' | 'tip' | 'question' | 'poem';
 
 const LABELS: Record<CoverKind, string> = {
+  story: 'قصه‌ای برای اندیشیدن',
   tip: 'یک گپ برای دل',
   question: 'سوال امروز',
   poem: 'دوبیتی',
