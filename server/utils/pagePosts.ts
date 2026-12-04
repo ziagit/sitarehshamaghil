@@ -1,7 +1,8 @@
 // server/utils/pagePosts.ts
 //
-// Sitara posts on her Facebook page by herself once a day, so the page
-// keeps growing without anyone writing posts by hand. Every day it's a
+// Sitara posts on her Facebook page by herself three days a week (the
+// owner found more posts didn't help the page), so it keeps growing
+// without anyone writing posts by hand. Each post is a
 // story -- "قصه‌ای برای اندیشیدن", one story, one lesson: a short tale
 // (a parable, fable, or everyday story) that ends in a lesson, rotating
 // between nine subjects (family, humanity, wisdom, faith, ...). The owner
@@ -115,8 +116,8 @@ const MAX_POST_CHARS = 900;
 const MIN_STORY_CHARS = 500;
 const MAX_STORY_CHARS = 2000;
 
-// One post a day: a second run soon after the last post (a retried or
-// doubled scheduler call) does nothing.
+// At most one post a day: a second run soon after the last post (a retried
+// or doubled scheduler call) does nothing.
 const MIN_GAP_MS = 20 * 60 * 60 * 1000;
 
 const FEED_TIMEOUT_MS = 10000;
@@ -308,7 +309,7 @@ async function draftStory(subject: string, recentStories: string[]): Promise<Dra
     ? `\n\nThese stories were already told recently; tell a different one:\n${recentStories.map((title) => `- ${title}`).join('\n')}`
     : '';
 
-  const result = await writePost(`Write today's post for the page's daily series "one story, one lesson": a short story that teaches something about life, so readers stop for a moment and think. Subject: ${subject}.
+  const result = await writePost(`Write today's post for the page's series "one story, one lesson": a short story that teaches something about life, so readers stop for a moment and think. Subject: ${subject}.
 
 The story: a traditional tale, parable, or fable (kings, wise men, the poor and the rich, travellers, animals, nature) or an everyday story of ordinary people. 150 to 250 words, simple and flowing. Open so the reader wants to know what happens; give it a clear character and event, with feeling; aim for ${ending}. Tell it as a tale ("روزی..."، "می‌گویند..."): never as a true event, and no real people, historical figures, books, or dates. Faith, trust in God, and gratitude are fine as quiet themes, but no sects, preaching, or religious argument.
 
