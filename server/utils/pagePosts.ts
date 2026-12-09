@@ -1,7 +1,7 @@
 // server/utils/pagePosts.ts
 //
-// Sitara posts on her Facebook page by herself three days a week (the
-// owner found more posts didn't help the page), so it keeps growing
+// Sitara posts on her Facebook page by herself once a week (the owner
+// found more posts didn't help the page), so it keeps growing
 // without anyone writing posts by hand. Each post is a
 // story -- "قصه‌ای برای اندیشیدن", one story, one lesson: a short tale
 // (a parable, fable, or everyday story) that ends in a lesson, rotating
@@ -23,12 +23,8 @@
 //                 looking for a way forward
 //   poem        - a folk poem from the poem library
 //
-// Every post except opportunities (which show the listing's link preview)
-// goes out with a picture: a book on a table whose cover carries the
-// post's title, drawn by postCover.ts in a random style. Claude writes the
-// title (stories and poems use their own). No people, animals, or AI image
-// models -- those cost money, and the owner would rather post text than a poor
-// picture. If the cover can't be made, the post goes out as text.
+// Posts are text only, with no picture (the owner's choice);
+// opportunities show the listing's link preview.
 //
 // Research reads those sites' public RSS feeds. Search-page scraping
 // (DuckDuckGo) gets flagged as a bot and returns nothing.
@@ -48,7 +44,6 @@
 import { createChatCompletion } from './aiGateway';
 import { isPublishableDari } from './chatMemory';
 import { POEM_LIBRARY } from './poemLibrary';
-import { renderCover, type CoverKind } from './postCover';
 
 export type PostKind = 'story' | 'tip' | 'question' | 'opportunity' | 'poem';
 
@@ -115,6 +110,7 @@ const MAX_POST_CHARS = 900;
 // About 150-250 words, plus the title and lesson.
 const MIN_STORY_CHARS = 500;
 const MAX_STORY_CHARS = 2000;
+const MAX_TITLE_CHARS = 40;
 
 // At most one post a day: a second run soon after the last post (a retried
 // or doubled scheduler call) does nothing.
@@ -131,7 +127,7 @@ const OPPORTUNITY_TEXT_CHARS = 700;
 const RECENT_THEMES = 8;
 const RECENT_SOURCES = 100;
 const RECENT_POEMS = 20;
-// Half the subjects, so the same one never comes up two days running.
+// Half the subjects, so the same one never comes up two weeks running.
 const RECENT_STORY_SUBJECTS = 4;
 const RECENT_STORIES = 90;
 
@@ -146,8 +142,8 @@ type Draft = {
   // Article the post was based on, so it isn't used twice.
   source?: string;
   theme?: string;
-  // Title for the book cover posted with it.
-  coverTitle?: string;
+  // Story title, so the same story isn't told again soon.
+  title?: string;
 };
 
 export type PagePostResult =
@@ -324,14 +320,14 @@ TITLE: <a title of two to five words that makes people curious>
 <the closing line>`, (content) => {
     const match = content.match(/TITLE:\s*(.+)/i);
     const title = match?.[1]?.replace(/["«»*]+/g, '').trim();
-    if (!title || title.length > MAX_COVER_TITLE_CHARS) return null;
+    if (!title || title.length > MAX_TITLE_CHARS) return null;
     const body = cleanPost(content.replace(/TITLE:.*$/im, ''));
     if (!body.includes('درس داستان')) return null;
     const message = `${STORY_SERIES}\n\n${title}\n\n${body}`;
     return isPostable(message, MIN_STORY_CHARS, MAX_STORY_CHARS) ? { message, title } : null;
   }, 1500);
 
-  return result ? { kind: 'story', message: result.message, theme: subject, coverTitle: result.title } : null;
+  return result ? { kind: 'story', message: result.message, theme: subject, title: result.title } : null;
 }
 
 async function draftQuestion(theme: string): Promise<Draft | null> {
@@ -355,60 +351,10 @@ function draftPoem(recentPoems: string[]): Draft | null {
   return { kind: 'poem', message: `${intro}\n\n${lines.join('\n')}`, theme: poem.title };
 }
 
-const COVER_TITLE_PROMPT = `Write a title for the Facebook post below, as it would appear on a book cover: two to five words in Kabuli Dari (with the Hazaragi words a Hazara would use), Persian script only. It should make people want to read the post. No quotation marks, emoji, or punctuation other than a question mark. Reply with the title only.`;
-
-const MAX_COVER_TITLE_CHARS = 40;
-
-async function writeCoverTitle(message: string): Promise<string | null> {
-  const completion = await createChatCompletion({
-    messages: [
-      { role: 'system', content: COVER_TITLE_PROMPT },
-      { role: 'user', content: message },
-    ],
-    max_tokens: 40,
-  }).catch((err) => {
-    console.error('Cover title error:', err?.message);
-    return null;
-  });
-
-  const title = completion?.choices?.[0]?.message?.content?.replace(/["«»\n]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return title && title.length <= MAX_COVER_TITLE_CHARS && isPublishableDari(title) ? title : null;
-}
-
-function coverKind(kind: PostKind): CoverKind | null {
-  return kind === 'opportunity' ? null : kind;
-}
-
-// The cover picture for a draft, or null for opportunities, a missing
-// title, or a render failure (the post then goes out as text).
-export async function renderDraftCover(draft: Draft): Promise<Buffer | null> {
-  const cover = coverKind(draft.kind);
-  if (!cover || !draft.coverTitle) return null;
-  return renderCover(cover, draft.coverTitle).catch((err) => {
-    console.error('Cover error:', err?.message);
-    return null;
-  });
-}
-
 async function publishPagePost(draft: Draft): Promise<string> {
   const config = useRuntimeConfig();
   const token = config.FACEBOOK_PAGE_TOKEN;
   if (!token) throw new Error('FACEBOOK_PAGE_TOKEN is missing');
-
-  const image = await renderDraftCover(draft);
-  if (image) {
-    const form = new FormData();
-    form.append('source', new Blob([new Uint8Array(image)], { type: 'image/png' }), 'post.png');
-    form.append('caption', draft.message);
-    form.append('access_token', token);
-    // post_id is the feed post (pageid_postid) that comment webhooks name.
-    const response = await $fetch<{ id: string; post_id?: string }>('https://graph.facebook.com/v19.0/me/photos', {
-      method: 'POST',
-      body: form,
-      timeout: 60000,
-    });
-    return response.post_id || response.id;
-  }
 
   const response = await $fetch<{ id: string }>('https://graph.facebook.com/v19.0/me/feed', {
     method: 'POST',
@@ -450,9 +396,6 @@ export async function runPagePost(options: { dryRun?: boolean; force?: boolean; 
     draftPoem(recentPoems);
 
   if (!draft) return { status: 'skipped', reason: 'no usable draft' };
-  if (coverKind(draft.kind) && !draft.coverTitle) {
-    draft.coverTitle = draft.kind === 'poem' ? draft.theme : (await writeCoverTitle(draft.message)) || undefined;
-  }
   if (dryRun) return { status: 'draft', draft };
 
   // Claimed before posting so overlapping runs never post twice.
@@ -463,8 +406,8 @@ export async function runPagePost(options: { dryRun?: boolean; force?: boolean; 
   await storage.setItem(`post:${id}`, draft.message, { ttl: POST_TEXT_TTL_SECONDS });
   if (draft.kind === 'story' && draft.theme) {
     await storage.setItem('posts:storySubjects', [...recentSubjects, draft.theme].slice(-RECENT_STORY_SUBJECTS));
-    if (draft.coverTitle) {
-      await storage.setItem('posts:stories', [...recentStories, draft.coverTitle].slice(-RECENT_STORIES));
+    if (draft.title) {
+      await storage.setItem('posts:stories', [...recentStories, draft.title].slice(-RECENT_STORIES));
     }
   } else if (draft.kind === 'poem' && draft.theme) {
     await storage.setItem('posts:poems', [...recentPoems, draft.theme].slice(-RECENT_POEMS));
